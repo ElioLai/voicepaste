@@ -1,6 +1,7 @@
 package com.agentos.voicepaste
 
 import android.content.Context
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,6 +77,11 @@ private data class DiscoveryResult(
     val host: String,
     val port: String,
     val message: String
+)
+
+private data class DiscoveryScanResult(
+    val candidates: List<CandidateReceiver>,
+    val error: String? = null
 )
 
 private data class CandidateReceiver(
@@ -163,6 +170,7 @@ private fun VoicePasteApp(
     var testing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(initialHost.isBlank() || initialToken.isBlank()) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val inputFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -202,7 +210,7 @@ private fun VoicePasteApp(
             var result = sendPaste(host, port, token, currentText, suffix, autoPaste)
             if (result.retryable) {
                 status = "连接失败，正在自动查找..."
-                val discovery = discoverReceiver(port, token)
+                val discovery = discoverReceiver(context, port, token)
                 if (discovery.host.isNotBlank()) {
                     host = discovery.host
                     port = discovery.port
@@ -271,7 +279,7 @@ private fun VoicePasteApp(
                                 discovering = true
                                 status = "正在查找接收器..."
                                 scope.launch {
-                                    val result = discoverReceiver(port, token)
+                                    val result = discoverReceiver(context, port, token)
                                     discovering = false
                                     if (result.host.isNotBlank()) {
                                         host = result.host
@@ -618,10 +626,12 @@ private fun testConnectionDetailed(host: String, port: String, token: String): C
     }
 }
 
-private suspend fun discoverReceiver(port: String, token: String = ""): DiscoveryResult = withContext(Dispatchers.IO) {
-    val candidates = discoverReceiverCandidates(port)
+private suspend fun discoverReceiver(context: Context, port: String, token: String = ""): DiscoveryResult = withContext(Dispatchers.IO) {
+    val scan = discoverReceiverCandidates(context, port)
+    val candidates = scan.candidates
     if (candidates.isEmpty()) {
-        return@withContext DiscoveryResult("", port, "未找到接收器")
+        val message = scan.error?.let { "查找异常：$it" } ?: "未找到接收器"
+        return@withContext DiscoveryResult("", port, message)
     }
 
     val cleanToken = token.trim()
@@ -648,10 +658,16 @@ private suspend fun discoverReceiver(port: String, token: String = ""): Discover
     )
 }
 
-private fun discoverReceiverCandidates(port: String): List<CandidateReceiver> {
+private fun discoverReceiverCandidates(context: Context, port: String): DiscoveryScanResult {
     val cleanPort = port.trim().toIntOrNull() ?: DEFAULT_PORT.toInt()
     val candidates = linkedMapOf<String, CandidateReceiver>()
+    var multicastLock: WifiManager.MulticastLock? = null
     try {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        multicastLock = wifi?.createMulticastLock("voicepaste-discovery")?.apply {
+            setReferenceCounted(false)
+            acquire()
+        }
         DatagramSocket().use { socket ->
             socket.broadcast = true
             socket.soTimeout = 650
@@ -694,9 +710,14 @@ private fun discoverReceiverCandidates(port: String): List<CandidateReceiver> {
             }
         }
     } catch (e: Exception) {
-        return emptyList()
+        val reason = e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName
+        return DiscoveryScanResult(emptyList(), reason)
+    } finally {
+        multicastLock?.let { lock ->
+            if (lock.isHeld) lock.release()
+        }
     }
-    return candidates.values.toList()
+    return DiscoveryScanResult(candidates.values.toList())
 }
 
 private suspend fun sendPaste(

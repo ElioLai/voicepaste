@@ -1,87 +1,59 @@
 # VoicePaste
 
-VoicePaste, also called 语贴, is a lightweight LAN voice-paste bridge for Android and Windows.
-
-It is useful when a Windows desktop does not have a microphone, or when you prefer using a phone-side voice input engine such as Doubao, vivo voice input, iFlytek, Gboard, or another Android keyboard. The Android app lets you review the recognized text, then sends it to the Windows receiver, which writes the text to the clipboard and can paste it into the active Windows input field.
-
-The app does not implement speech recognition and does not send audio. It only sends reviewed text over the local network.
-
-## Workflow
-
-```text
-Android voice input
--> review text in the Android app
--> send text to Windows over LAN
--> Windows receiver writes clipboard
--> optional Ctrl+V into the focused input box
-```
-
-## Suitable Environment
-
-Voice input works best in a relatively private and quiet environment. A single-person room is usually better, because the phone's voice input method may hear nearby speech.
+VoicePaste (语贴) is a lightweight LAN bridge from Android voice input to a Windows clipboard. It sends reviewed text, not audio, from an Android phone to a Windows receiver and can optionally paste it into the focused input field.
 
 ## Structure
 
-- `android-app/`: Android sender written with Kotlin and Jetpack Compose.
-- `windows-receiver/`: Windows receiver written in Go.
-- `windows-scripts/`: helper scripts for Windows self-test, receiver launch, startup, firewall, and local protocol tests.
-- `tools/`: local development helper scripts.
-- `assets/`: icons and related assets.
+- `android-app/`: Kotlin/Jetpack Compose Android sender.
+- `windows-receiver/`: Go receiver using the Windows clipboard and keyboard APIs.
+- `windows-scripts/`: local self-test, startup, and firewall helper scripts.
+- `tools/`: development and protocol smoke-test helpers.
 
 ## Features
 
-- Android text input screen optimized for voice keyboard use.
-- Review-before-send flow.
-- Send only, or send and clear.
+- Review-before-send text flow with send-only and send-and-clear actions.
 - Optional suffix: none, space, or newline.
-- Windows receiver HTTP API protected by bearer token.
-- Clipboard writing and optional Ctrl+V simulation on Windows.
-- LAN receiver discovery.
-- Local health and auth checks.
-- Windows self-test mode.
+- Separate settings page for receiver address, port, pairing token, and auto-paste.
+- LAN discovery with validation of multiple receiver candidates.
+- Reachability and token checks before sending text.
+- Android display name and top-bar title: `语贴`.
+- Windows local self-test and dry-run protocol mode.
+- Android revision `0.2.1` (`versionCode=3`) improves UDP discovery with Wi-Fi multicast handling and reports discovery errors.
 
 ## Build
 
-### Windows Receiver
-
-From `windows-receiver/`:
+Build the Android debug APK:
 
 ```bash
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o ../VoicePaste.exe ./cmd/voicepaste
-```
-
-### Android App
-
-From `android-app/`:
-
-```bash
+cd android-app
 ./gradlew assembleDebug
 ```
 
-The debug APK will be generated under:
+Build the Windows receiver from macOS or Linux with a Go toolchain:
 
-```text
-app/build/outputs/apk/debug/
+```bash
+cd windows-receiver
+GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o VoicePaste.exe ./cmd/voicepaste
 ```
 
-## HTTP Endpoints
+Run the local protocol smoke test:
 
-- `GET /health`: receiver reachability check.
-- `GET /info`: receiver name and version check.
-- `GET /auth-check`: token validation check.
-- `POST /paste`: paste request.
-
-`/auth-check` and `/paste` require:
-
-```text
-Authorization: Bearer <token>
+```bash
+tools/smoke_test_protocol.sh
 ```
+
+## Use
+
+1. Start the Windows receiver on a trusted LAN or phone hotspot.
+2. Copy its address, port, and one-time pairing token into the Android app, or use `Find`.
+3. Use the Android keyboard's voice input, review the recognized text, and tap `仅发送` or `发送并清空`.
+4. Enable auto-paste only when the focused Windows input field is the intended destination.
+
+The Android app does not request microphone permission: speech recognition is provided by the active Android keyboard/input method. If discovery is blocked by a router, VPN, or firewall, enter the Windows address manually.
 
 ## Privacy and Security
 
-VoicePaste is intended for trusted local networks. Do not expose the receiver port to the public Internet. Use the pairing token, and only run the receiver on networks you trust.
-
-This repository intentionally excludes packaged `.exe`, `.apk`, `.zip`, local build outputs, and personal configuration.
+VoicePaste is for trusted local networks. The receiver uses bearer-token authentication for text transfer and should not be exposed to the public Internet. This repository excludes packaged executables, APKs, ZIP files, local credentials, device data, and build output.
 
 ## License
 
